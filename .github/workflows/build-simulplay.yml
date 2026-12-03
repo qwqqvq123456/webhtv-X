@@ -222,21 +222,25 @@ jobs:
           EXTRA=""
           if [ "${{ github.event.inputs.optimize }}" != "true" ]; then EXTRA="-PfastRelease=true"; fi
           echo "gradle args: $EXTRA"
-          # Retry once: the Gradle wrapper download can occasionally return a
-          # corrupted distribution from the mirror (SHA256 mismatch). Clearing
-          # the cached distribution before retrying forces a fresh download.
-          for attempt in 1 2; do
-            echo "=== build attempt $attempt/2 ==="
+          # GitHub-hosted runners can receive a corrupted or truncated Gradle
+          # archive from any single source (SHA256 mismatch or read timeout).
+          # Try the official distribution first, then mirrors, clearing the
+          # cached download before each switch.
+          for url in \
+            "https://services.gradle.org/distributions/gradle-9.5.1-bin.zip" \
+            "https://mirrors.huaweicloud.com/gradle/gradle-9.5.1-bin.zip" \
+            "https://mirrors.cloud.tencent.com/gradle/gradle-9.5.1-bin.zip"
+          do
+            echo "=== build with $url ==="
+            sed -i "s|^distributionUrl=.*|distributionUrl=$url|" gradle/wrapper/gradle-wrapper.properties
+            rm -rf "$HOME/.gradle/wrapper/dists/gradle-9.5.1-bin"
             if bash gradlew ${{ steps.target.outputs.task }} $EXTRA --no-daemon --stacktrace; then
               exit 0
             fi
-            if [ "$attempt" -eq 2 ]; then
-              echo "::error title=Build failed::assemble ${{ matrix.flavor }} failed twice"
-              exit 1
-            fi
-            echo "::warning title=Retrying build::cleaning corrupted Gradle distribution cache"
-            rm -rf "$HOME/.gradle/wrapper/dists/gradle-9.5.1-bin"
+            echo "::warning title=Build attempt failed::retrying with the next Gradle source"
           done
+          echo "::error title=Build failed::assemble ${{ matrix.flavor }} failed on every Gradle source"
+          exit 1
 
       - name: Fetch upstream release notes
         env:
