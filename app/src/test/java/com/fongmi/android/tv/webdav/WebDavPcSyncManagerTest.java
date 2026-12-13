@@ -23,6 +23,42 @@ public class WebDavPcSyncManagerTest {
         assertEquals(3, result.uploadedFiles);
     }
 
+    @Test public void pausedRunCopiesRetainConfirmedOtherModuleCountsAndDiagnostics() {
+        WebDavPcRunResult pc = WebDavPcRunResult.complete(2, 3, 4, 5, 1).withHistoryPaused(true);
+        WebDavRunResult result = androidResult().withHistoryPaused(true).withPc(pc).withTransfers(6, 7);
+        assertTrue(result.historyPaused);
+        assertTrue(result.pc.historyPaused);
+        assertTrue(result.success);
+        assertTrue(result.pc.success);
+        assertEquals(7, result.uploaded);
+        assertEquals(6, result.uploadedFiles);
+        assertEquals(5, result.pc.skipped);
+        assertEquals(1, result.pc.conflicts);
+        WebDavRunResult failed = WebDavRunResult.failed("network", null).withHistoryPaused(true).withPc(pc);
+        assertTrue(failed.historyPaused);
+        assertFalse(failed.success);
+        assertFalse(failed.countsConfirmed);
+        assertEquals("network", failed.message);
+    }
+
+    @Test @Config(application=WebDavDataRoomTest.TestApplication.class)
+    public void disabledGlobalHistoryMarksPcHistoryOnlyRunPausedWithoutTouchingTransport() {
+        org.robolectric.RuntimeEnvironment.getApplication();
+        var prefs = com.github.catvod.utils.Prefers.getPrefers();
+        boolean enabled = com.fongmi.android.tv.playback.ViewingRecordSyncStore.isEnabled();
+        try {
+            prefs.edit().putBoolean("viewing_record_sync_enabled", false).commit();
+            WebDavSettings.Options options = new WebDavSettings.Options("not a network endpoint", "", "", "",
+                    true, false, false, Collections.emptySet(), true, true, false, false);
+            WebDavRunResult result = WebDavSyncManager.get().runPcIfSelected(androidResult(), options, -1, -1);
+            assertEquals("pc_privacy", result.pc.diagnostic);
+            assertTrue("A blocked history-only request must not look like an unqualified PC failure", result.pc.historyPaused);
+            assertFalse(result.pc.success);
+            assertTrue(result.success);
+            assertEquals(7, result.uploaded);
+        } finally { prefs.edit().putBoolean("viewing_record_sync_enabled", enabled).commit(); }
+    }
+
     @Test public void pendingPcSourceNeverEmitsANegativeV3TimestampOrActivatesOnAnOlderAndroid() throws Exception {
         var store = new WebDavDataAdapterTest.Store();
         WebDavDataAdapterTest.config(store, 11, "https://portable.example/list.json", 0);
@@ -64,6 +100,83 @@ public class WebDavPcSyncManagerTest {
         private static byte[] data;
         @org.robolectric.annotation.Implementation protected byte[] read() { return data == null ? null : data.clone(); }
         @org.robolectric.annotation.Implementation protected void write(byte[] payload) { data = payload.clone(); }
+    }
+
+    @Test @Config(application=WebDavDataRoomTest.TestApplication.class, shadows=LocalCredentials.class)
+    public void globalHistorySettingOnlyPausesRequestedPcHistoryWhileOtherCategoriesComplete() throws Exception {
+        org.robolectric.RuntimeEnvironment.getApplication();
+        WebDavSyncManager manager = WebDavSyncManager.get();
+        var looper = org.robolectric.shadows.ShadowLooper.shadowMainLooper();
+        var prefs = com.github.catvod.utils.Prefers.getPrefers();
+        boolean original = com.fongmi.android.tv.playback.ViewingRecordSyncStore.isEnabled();
+        var executor = WebDavSyncManager.class.getDeclaredField("executor"); executor.setAccessible(true);
+        String wire = new String(WebDavPcSyncCodec.encode(WebDavPcSyncDocument.empty()), java.nio.charset.StandardCharsets.UTF_8);
+        try (var server = new okhttp3.mockwebserver.MockWebServer()) {
+            for (boolean[] state : new boolean[][]{{false, true, true}, {true, true, false}, {false, false, false}}) {
+                prefs.edit().putBoolean("viewing_record_sync_enabled", state[0]).commit();
+                WebDavSettings.save(new WebDavSettings.Options(server.url("/paused/").toString(), "", "", "",
+                        true, false, false, Collections.emptySet(), true, state[1], true, true));
+                for (int i = 0; i < 2; i++) server.enqueue(new okhttp3.mockwebserver.MockResponse()
+                        .setHeader("ETag", "\"same-pc-file\"").setBody(wire));
+                manager.onForeground(); looper.idle();
+                var terminal = new java.util.concurrent.atomic.AtomicReference<WebDavRunResult>();
+                manager.sync(terminal::set); looper.idle();
+                ((java.util.concurrent.ExecutorService)executor.get(manager)).submit(() -> {}).get(25, java.util.concurrent.TimeUnit.SECONDS);
+                looper.idle();
+                assertNotNull(terminal.get());
+                assertTrue(terminal.get().pc.diagnostic, terminal.get().pc.success);
+                assertEquals(state[2], terminal.get().pc.historyPaused);
+                assertFalse(terminal.get().androidSyncRan);
+                assertFalse(terminal.get().historyPaused);
+                assertEquals("GET", server.takeRequest().getMethod());
+                assertEquals("GET", server.takeRequest().getMethod());
+                manager.onBackground();
+            }
+            assertEquals(6, server.getRequestCount());
+        } finally {
+            manager.onBackground();
+            prefs.edit().putBoolean("viewing_record_sync_enabled", original).commit();
+            LocalCredentials.data = null;
+        }
+    }
+
+    @org.robolectric.annotation.Implements(value=WebDavEngine.class, isInAndroidSdk=false)
+    public static class CompletedAndroidModules {
+        @org.robolectric.annotation.Implementation protected WebDavRunResult run(java.util.Set<WebDavModule> selected, java.util.Map<String, WebDavConflict.Choice> choices) {
+            return new WebDavRunResult(true, 7, 2, 1, Collections.emptyList(), Collections.emptyList(), "").withTransfers(3, 2);
+        }
+    }
+
+    @Test @Config(application=WebDavDataRoomTest.TestApplication.class, shadows={LocalCredentials.class, CompletedAndroidModules.class})
+    public void pausedAndroidHistoryDoesNotAdvanceCompleteTimestampAfterOtherModulesSucceed() throws Exception {
+        org.robolectric.RuntimeEnvironment.getApplication();
+        WebDavSyncManager manager = WebDavSyncManager.get();
+        var looper = org.robolectric.shadows.ShadowLooper.shadowMainLooper();
+        var prefs = com.github.catvod.utils.Prefers.getPrefers();
+        boolean original = com.fongmi.android.tv.playback.ViewingRecordSyncStore.isEnabled();
+        var success = WebDavSettings.class.getDeclaredField("success"); success.setAccessible(true);
+        var executor = WebDavSyncManager.class.getDeclaredField("executor"); executor.setAccessible(true);
+        try {
+            prefs.edit().putBoolean("viewing_record_sync_enabled", false).commit();
+            WebDavSettings.save(new WebDavSettings.Options("https://example.invalid/paused/", "", "", "", true, false, false,
+                    java.util.EnumSet.of(WebDavModule.HISTORY, WebDavModule.KEEP)));
+            success.setLong(null, 1700000000000L);
+            manager.onForeground(); looper.idle();
+            var terminal = new java.util.concurrent.atomic.AtomicReference<WebDavRunResult>();
+            manager.sync(terminal::set); looper.idle();
+            ((java.util.concurrent.ExecutorService)executor.get(manager)).submit(() -> {}).get(25, java.util.concurrent.TimeUnit.SECONDS);
+            looper.idle();
+            assertNotNull(terminal.get());
+            assertTrue(terminal.get().message, terminal.get().success);
+            assertTrue(terminal.get().historyPaused);
+            assertEquals(7, terminal.get().uploaded);
+            assertEquals(3, terminal.get().uploadedFiles);
+            assertEquals(1700000000000L, WebDavSettings.lastSuccess());
+        } finally {
+            manager.onBackground();
+            prefs.edit().putBoolean("viewing_record_sync_enabled", original).commit();
+            LocalCredentials.data = null;
+        }
     }
 
     @Test @Config(application=WebDavDataRoomTest.TestApplication.class, shadows=LocalCredentials.class)
@@ -149,6 +262,39 @@ public class WebDavPcSyncManagerTest {
             WebDavSettings.Options options = new WebDavSettings.Options("not a network endpoint", "", "", "",
                     true, false, flags[0], Collections.singleton(WebDavModule.CONFIG), flags[1], flags[2], false, false);
             assertSame(android, WebDavSyncManager.get().runPcIfSelected(android, options, -1, -1));
+        }
+    }
+
+    public static final class RefreshCollector {
+        final java.util.List<com.fongmi.android.tv.event.RefreshEvent.Type> events = new java.util.concurrent.CopyOnWriteArrayList<>();
+        @org.greenrobot.eventbus.Subscribe public void onRefresh(com.fongmi.android.tv.event.RefreshEvent event) {
+            events.add(event.getType());
+        }
+    }
+
+    @Test @Config(application=WebDavDataRoomTest.TestApplication.class, shadows=LocalCredentials.class)
+    public void pcSyncPostsRefreshEventsWhenRemoteDataChanges() throws Exception {
+        org.robolectric.RuntimeEnvironment.getApplication();
+        RefreshCollector subscriber = new RefreshCollector();
+        org.greenrobot.eventbus.EventBus.getDefault().register(subscriber);
+        WebDavSyncManager manager = WebDavSyncManager.get();
+        var looper = org.robolectric.shadows.ShadowLooper.shadowMainLooper();
+        try {
+            WebDavSettings.save(new WebDavSettings.Options("https://example.invalid/shared/", "", "", "", true, false,
+                    false, Collections.emptySet(), true, true, false, false));
+            manager.onForeground(); looper.idle();
+            var tokenField = WebDavSyncManager.class.getDeclaredField("generation"); tokenField.setAccessible(true);
+            long token = tokenField.getLong(manager);
+            var finish = WebDavSyncManager.class.getDeclaredMethod("finish", long.class, WebDavSyncManager.Callback.class, WebDavRunResult.class, boolean.class);
+            finish.setAccessible(true);
+            WebDavRunResult result = WebDavRunResult.androidNotSelected().withPc(WebDavPcRunResult.complete(0, 1, 0, 0, 0));
+            finish.invoke(manager, token, null, result, false);
+            assertTrue(subscriber.events.contains(com.fongmi.android.tv.event.RefreshEvent.Type.HISTORY));
+            assertTrue(subscriber.events.contains(com.fongmi.android.tv.event.RefreshEvent.Type.KEEP));
+        } finally {
+            org.greenrobot.eventbus.EventBus.getDefault().unregister(subscriber);
+            manager.onBackground();
+            LocalCredentials.data = null;
         }
     }
 }

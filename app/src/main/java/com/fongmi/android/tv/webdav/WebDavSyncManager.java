@@ -9,8 +9,10 @@ import androidx.annotation.NonNull;
 import androidx.room.InvalidationTracker;
 import com.fongmi.android.tv.App;
 import com.fongmi.android.tv.db.AppDatabase;
+import com.fongmi.android.tv.event.RefreshEvent;
 import com.fongmi.android.tv.playback.ViewingRecordSyncStore;
 import com.fongmi.android.tv.setting.Setting;
+import com.github.catvod.crawler.DebugLogStore;
 import com.github.catvod.utils.Prefers;
 import java.io.File;
 import java.util.ArrayList;
@@ -206,6 +208,7 @@ public final class WebDavSyncManager {
     }
     private void execute(WebDavSettings.Options options, Map<String, WebDavConflict.Choice> resolutions, Callback callback, long token, boolean historySelected, long history, boolean rebuild) {
         boolean normal = !rebuild && resolutions.isEmpty();
+        boolean historyPaused = options.modules.contains(WebDavModule.HISTORY) && !historySelected;
         if (normal && options.modules.isEmpty()) {
             WebDavRunResult delivered = runPcIfSelected(WebDavRunResult.androidNotSelected(), options, token, history);
             main.post(() -> finish(token, callback, delivered, false));
@@ -248,7 +251,9 @@ public final class WebDavSyncManager {
                 }
             }) : current.run(selected, resolutions);
             if (!rebuild || !result.success) used.guard();
-            if (result.success && result.conflicts.isEmpty() && result.warnings.isEmpty()) {
+            if (historyPaused) result = result.withHistoryPaused(true);
+            boolean pcHistoryPaused = pcSelected(options) && options.pcHistory && !ViewingRecordSyncStore.isEnabled();
+            if (result.success && result.conflicts.isEmpty() && result.warnings.isEmpty() && !historyPaused && !pcHistoryPaused) {
                 try { WebDavSettings.markSuccess(options); }
                 catch (Exception metadataFailure) {
                     if (!rebuild) throw metadataFailure;
@@ -260,6 +265,7 @@ public final class WebDavSyncManager {
         } catch (Exception failure) {
             result = failure(failure);
         }
+        result = result.withHistoryPaused(historyPaused);
         Aggregate completed = used;
         if (completed != null) {
             try { completed.files.finish(result.success && completed.allowed()); }
@@ -274,13 +280,15 @@ public final class WebDavSyncManager {
     }
     WebDavRunResult runPcIfSelected(WebDavRunResult android, WebDavSettings.Options options, long token, long history) {
         if (!pcSelected(options)) return android;
-        WebDavPcSyncSelection selection = new WebDavPcSyncSelection(options.pcHistory && ViewingRecordSyncStore.isEnabled(),
+        boolean historyAllowed = ViewingRecordSyncStore.isEnabled();
+        boolean historyPaused = options.pcHistory && !historyAllowed;
+        WebDavPcSyncSelection selection = new WebDavPcSyncSelection(options.pcHistory && historyAllowed,
                 options.pcFavorites, options.pcSubscriptions);
-        if (!selection.any()) return android.withPc(WebDavPcRunResult.failed("pc_privacy"));
+        if (!selection.any()) return android.withPc(WebDavPcRunResult.failed("pc_privacy").withHistoryPaused(historyPaused));
         WebDavPcTransport transport = null;
         try {
             final String pcEpoch = WebDavSettings.pcSelectionEpoch();
-            if (pcEpoch == null || pcEpoch.isEmpty()) return android.withPc(WebDavPcRunResult.failed("pc_privacy"));
+            if (pcEpoch == null || pcEpoch.isEmpty()) return android.withPc(WebDavPcRunResult.failed("pc_privacy").withHistoryPaused(historyPaused));
             synchronized (this) {
                 check(token);
                 if (WebDavSettings.get() != options) throw new java.io.InterruptedIOException("cancelled");
@@ -292,11 +300,12 @@ public final class WebDavSyncManager {
             String namespace = WebDavRuntimePolicy.namespace(options.url, options.username, pcEpoch);
             File directory = new File(App.get().getNoBackupFilesDir(), "webdav-pc/" + namespace);
             WebDavPcEngine pc = new WebDavPcEngine(directory, transport, new WebDavPcDataAdapter(new WebDavDataAndroidStore()));
-            return android.withPc(pc.run(selection, () -> {
+            WebDavPcRunResult pcResult = pc.run(selection, () -> {
                 if (!pcAllowed(token, history, selection, pcEpoch)) throw new java.io.InterruptedIOException("cancelled");
-            }));
+            });
+            return android.withPc(pcResult.withHistoryPaused(historyPaused));
         } catch (Exception failure) {
-            return android.withPc(WebDavPcRunResult.failed(failure instanceof java.io.InterruptedIOException ? "pc_cancelled" : "pc_settings"));
+            return android.withPc(WebDavPcRunResult.failed(failure instanceof java.io.InterruptedIOException ? "pc_cancelled" : "pc_settings").withHistoryPaused(historyPaused));
         } finally {
             synchronized (this) {
                 if (pcTransport == transport) { pcTransport = null; pcTransfersHistory = false; }
@@ -320,9 +329,48 @@ public final class WebDavSyncManager {
             if (result.diagnostic != null && result.diagnostic.reason != WebDavDiagnostic.Reason.CANCELLED)
                 Log.w("WebDAV", result.diagnostic.logLine());
             for (String line : WebDavDiagnostic.localCaptureLogLines(result.warnings)) Log.w("WebDAV", line);
+            logDebugSummary(result);
+            if ((result.androidSyncRan && result.success && (result.downloaded > 0 || result.deleted > 0))
+                    || (result.pc != null && result.pc.success && (result.pc.downloaded > 0 || result.pc.deleted > 0))) {
+                RefreshEvent.history();
+                RefreshEvent.keep();
+            }
         }
         if (callback != null) callback.onComplete(current || committed ? result : interrupted());
         if (pendingDirty.getAndSet(false)) schedule();
+    }
+    private static void logDebugSummary(WebDavRunResult result) {
+        try {
+            StringBuilder line = new StringBuilder();
+            line.append("v3Ran=").append(result.androidSyncRan)
+                    .append(" v3Ok=").append(result.success)
+                    .append(" v3Up=").append(result.uploaded)
+                    .append(" v3Down=").append(result.downloaded)
+                    .append(" v3Del=").append(result.deleted)
+                    .append(" v3Conflicts=").append(result.conflicts.size())
+                    .append(" v3Warnings=").append(result.warnings.size());
+            if (result.diagnostic != null) line.append(" v3Diag=").append(result.diagnostic.logLine());
+            WebDavPcRunResult pc = result.pc;
+            line.append(" pcRan=").append(pc != null);
+            if (pc != null) {
+                line.append(" pcOk=").append(pc.success)
+                        .append(" pcUp=").append(pc.uploaded)
+                        .append(" pcDown=").append(pc.downloaded)
+                        .append(" pcDel=").append(pc.deleted)
+                        .append(" pcSkip=").append(pc.skipped)
+                        .append(" pcConflicts=").append(pc.conflicts);
+                if (pc.diagnostic != null && !pc.diagnostic.isEmpty()) line.append(" pcDiag=").append(pc.diagnostic);
+            }
+            line.append(" viewingRecordSync=").append(ViewingRecordSyncStore.isEnabled())
+                    .append(" incognito=").append(Setting.isIncognito());
+            WebDavSettings.Options options = WebDavSettings.get();
+            line.append(" encrypted=").append(options.encrypted)
+                    .append(" pcSharing=").append(options.pcSharing)
+                    .append(" pcHistory=").append(options.pcHistory)
+                    .append(" pcSubscriptions=").append(options.pcSubscriptions)
+                    .append(" pcFavorites=").append(options.pcFavorites);
+            DebugLogStore.add("webdav", line.toString());
+        } catch (Throwable ignored) { }
     }
     private void complete(Callback callback, WebDavRunResult result) {
         long token = generation;
