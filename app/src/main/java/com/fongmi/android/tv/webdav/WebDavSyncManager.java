@@ -248,7 +248,7 @@ public final class WebDavSyncManager {
                     char[] passphrase = options.passphrase.toCharArray();
                     try {
                         aggregate = new Aggregate(token, historySelected, history, directory);
-                        WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted);
+                        WebDavTransport transport = new WebDavTransport(options.url, options.username, options.password, options.encrypted, options.compatMode);
                         transport.setRequestsAllowed(aggregate::allowed);
                         engine = new WebDavEngine(directory, aggregate, transport, passphrase, WebDavSettings.deviceId());
                     } finally { java.util.Arrays.fill(passphrase, '\0'); }
@@ -308,7 +308,7 @@ public final class WebDavSyncManager {
             synchronized (this) {
                 check(token);
                 if (WebDavSettings.get() != options) throw new java.io.InterruptedIOException("cancelled");
-                transport = new WebDavPcTransport(options.url, options.username, options.password);
+                transport = new WebDavPcTransport(options.url, options.username, options.password, options.compatMode);
                 transport.setRequestsAllowed(() -> pcAllowed(token, history, selection, pcEpoch));
                 pcTransport = transport;
                 pcTransfersHistory = selection.history;

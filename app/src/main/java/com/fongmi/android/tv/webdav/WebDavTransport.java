@@ -34,6 +34,8 @@ public final class WebDavTransport {
     private final AtomicReference<Call> active = new AtomicReference<>();
     private volatile boolean canceled;
     private volatile BooleanSupplier requestsAllowed = () -> true;
+    /** 兼容模式：面向坚果云等"裸 ETag / 不支持强 CAS"的服务端，采用 Kazumi 式覆盖写。默认关闭。 */
+    private final boolean compatMode;
 
     void setRequestsAllowed(BooleanSupplier guard) { requestsAllowed = Objects.requireNonNull(guard); }
 
@@ -46,15 +48,26 @@ public final class WebDavTransport {
     public WebDavTransport(String baseUrl, String username, String password, boolean encrypted) {
         this(new OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS)
                 .readTimeout(25, TimeUnit.SECONDS).writeTimeout(25, TimeUnit.SECONDS).build(),
-                baseUrl, username, password, encrypted);
+                baseUrl, username, password, encrypted, false);
+    }
+
+    public WebDavTransport(String baseUrl, String username, String password, boolean encrypted, boolean compatMode) {
+        this(new OkHttpClient.Builder().connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(25, TimeUnit.SECONDS).writeTimeout(25, TimeUnit.SECONDS).build(),
+                baseUrl, username, password, encrypted, compatMode);
     }
 
     boolean encrypted() { return encrypted; }
 
-    WebDavTransport(OkHttpClient client, String baseUrl, String username, String password) { this(client, baseUrl, username, password, true); }
+    WebDavTransport(OkHttpClient client, String baseUrl, String username, String password) { this(client, baseUrl, username, password, true, false); }
 
     WebDavTransport(OkHttpClient client, String baseUrl, String username, String password, boolean encrypted) {
+        this(client, baseUrl, username, password, encrypted, false);
+    }
+
+    WebDavTransport(OkHttpClient client, String baseUrl, String username, String password, boolean encrypted, boolean compatMode) {
         this.encrypted = encrypted;
+        this.compatMode = compatMode;
         base = endpoint(baseUrl);
         if (username == null || password == null || username.length() > 1024 || password.length() > 8192
                 || username.indexOf(':') >= 0 || hasControl(username) || hasControl(password)
@@ -120,6 +133,22 @@ public final class WebDavTransport {
         return new NamedFile(manifest(), WebDavCrypto.maxSealed(MAX_MANIFEST), BINARY, false);
     }
 
+    /**
+     * 兼容模式下尝试建立 base 指向的集合目录（MKCOL）。已存在或服务端不支持时静默忽略：
+     * 目录是否已建好由后续实际读写结果决定，这里只是尽力而为，不改变严格模式的任何行为。
+     */
+    void ensureDirectory(WebDavCrypto.Check check) throws IOException {
+        if (!compatMode) return;
+        try {
+            Request.Builder builder = new Request.Builder().url(base)
+                    .header("Accept-Encoding", "identity").header("Cache-Control", "no-cache, no-store");
+            if (authorization != null) builder.header("Authorization", authorization);
+            exchange(Stage.READ_INDEX, builder.method("MKCOL", null).build(), check, response -> null);
+        } catch (IOException ignored) {
+            // 405/409/401 等都忽略；若目录确实不可用，真正的 PUT 会以明确状态码失败。
+        }
+    }
+
     Fetched fetch(WebDavCrypto.Check check) throws IOException {
         return fetchNamed(manifestFile(), check);
     }
@@ -132,7 +161,7 @@ public final class WebDavTransport {
         return exchange(stage, request(name).get().build(), check, response -> {
             if (allowMissing && response.code() == 404) return new Fetched(null, null);
             if (response.code() != 200) throw http(stage, response.code());
-            String tag = strongEtag(response, stage);
+            String tag = compatMode ? anyEtag(response, stage) : strongEtag(response, stage);
             ByteArrayOutputStream bytes = new ByteArrayOutputStream();
             readBody(response, bytes, limit, stage, Etag.STRONG, check);
             downloadedFiles++;
@@ -146,6 +175,7 @@ public final class WebDavTransport {
 
     boolean publishNamed(NamedFile file, byte[] bytes, String previous, WebDavCrypto.Check check) throws IOException {
         if (bytes.length > file.maxBytes) throw failure(Stage.PUBLISH_INDEX, Reason.FORMAT, 0, Etag.NOT_CHECKED);
+        if (compatMode) return publishCompat(file, bytes, check);
         if (previous != null) {
             if (!isStrong(previous)) throw failure(Stage.PUBLISH_INDEX, Reason.ETAG, 0, etag(previous));
             RequestBody payload = namedPayload(file, bytes, Stage.PUBLISH_INDEX, check);
@@ -191,6 +221,37 @@ public final class WebDavTransport {
         }
     }
 
+    /**
+     * 兼容模式发布：照 Kazumi 的方式，普通 PUT 写临时文件 → 删除旧目标 → MOVE(Overwrite:T) 覆盖。
+     * 不使用强 ETag、If-Match、If-None-Match 等条件头，以兼容坚果云等实现。
+     */
+    private boolean publishCompat(NamedFile file, byte[] bytes, WebDavCrypto.Check check) throws IOException {
+        String temporary = file.temporaryName();
+        RequestBody payload = namedPayload(file, bytes, Stage.WRITE_TEMP_INDEX, check);
+        boolean written = exchange(Stage.WRITE_TEMP_INDEX, request(temporary).put(payload).build(), check, response -> {
+            if (!writeSucceeded(response.code())) throw http(Stage.WRITE_TEMP_INDEX, response.code());
+            uploadedFiles++;
+            return true;
+        });
+        if (!written) return false;
+        boolean moved = false;
+        try {
+            // 一些服务端 MOVE 到已存在目标会返回 412/409，先删旧目标再覆盖。
+            exchange(Stage.PUBLISH_INDEX, request(file.name).delete().build(), check, response -> null);
+            moved = exchange(Stage.PUBLISH_INDEX, request(temporary).method("MOVE", null)
+                    .header("Destination", resource(file.name).toString()).header("Overwrite", "T").build(), check, response -> {
+                if (!writeSucceeded(response.code())) throw http(Stage.PUBLISH_INDEX, response.code());
+                return true;
+            });
+            return moved;
+        } finally {
+            if (!moved) {
+                try { exchange(Stage.PUBLISH_INDEX, request(temporary).delete().build(), check, response -> null); }
+                catch (IOException ignored) { }
+            }
+        }
+    }
+
     private static RequestBody namedPayload(NamedFile file, byte[] bytes, Stage stage, WebDavCrypto.Check check) {
         if (!file.pc) return RequestBody.create(bytes, file.type);
         return new RequestBody() {
@@ -224,8 +285,13 @@ public final class WebDavTransport {
                 }
             }
         };
-        exchange(Stage.UPLOAD_DATA, request(id).header("If-None-Match", "*").put(body).build(), check, response -> {
-            if (response.code() != 201) throw http(Stage.UPLOAD_DATA, response.code());
+        Request.Builder builder = request(id);
+        if (!compatMode) builder.header("If-None-Match", "*");
+        final boolean expectCreatedOnly = !compatMode;
+        exchange(Stage.UPLOAD_DATA, builder.put(body).build(), check, response -> {
+            int code = response.code();
+            boolean ok = expectCreatedOnly ? code == 201 : writeSucceeded(code);
+            if (!ok) throw http(Stage.UPLOAD_DATA, code);
             uploadedFiles++;
             return null;
         });
@@ -348,6 +414,14 @@ public final class WebDavTransport {
         Etag category = values.isEmpty() ? Etag.MISSING : values.size() != 1 ? Etag.INVALID : etag(values.get(0));
         if (category != Etag.STRONG) throw failure(stage, Reason.ETAG, response.code(), category);
         return values.get(0);
+    }
+
+    /** 兼容模式读取 ETag：接受任意非空 ETag（含坚果云的裸值），缺失时返回 null。 */
+    private static String anyEtag(Response response, Stage stage) throws IOException {
+        List<String> values = response.headers("ETag");
+        if (values.isEmpty()) return null;
+        String tag = values.get(0);
+        return tag == null || tag.isEmpty() ? null : tag;
     }
 
     private static Etag etag(String tag) {

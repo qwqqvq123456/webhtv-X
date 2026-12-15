@@ -1,5 +1,7 @@
 package com.fongmi.android.tv.webdav;
 
+import com.github.catvod.utils.Prefers;
+
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
@@ -18,10 +20,13 @@ import java.util.UUID;
 
 public final class WebDavSettings {
     private static final int LEGACY_STORE_VERSION = 2, PC_STORE_VERSION = 3;
+    /** 兼容模式开关单独存普通偏好，不进入加密设置二进制，保持旧数据格式不变。 */
+    private static final String KEY_COMPAT = "webdav_compat_mode";
     public static final class Options {
         public final String url, username, password, passphrase;
         public final boolean anonymous, automatic, encrypted;
         public final boolean pcSharing, pcHistory, pcSubscriptions, pcFavorites;
+        public final boolean compatMode;
         public final Set<WebDavModule> modules;
         public Options(String url, String username, String password, String passphrase, boolean anonymous, boolean automatic, Set<WebDavModule> modules) {
             this(url, username, password, passphrase, anonymous, automatic, true, modules);
@@ -31,6 +36,10 @@ public final class WebDavSettings {
         }
         public Options(String url, String username, String password, String passphrase, boolean anonymous, boolean automatic, boolean encrypted,
                        Set<WebDavModule> modules, boolean pcSharing, boolean pcHistory, boolean pcSubscriptions, boolean pcFavorites) {
+            this(url, username, password, passphrase, anonymous, automatic, encrypted, modules, pcSharing, pcHistory, pcSubscriptions, pcFavorites, false);
+        }
+        public Options(String url, String username, String password, String passphrase, boolean anonymous, boolean automatic, boolean encrypted,
+                       Set<WebDavModule> modules, boolean pcSharing, boolean pcHistory, boolean pcSubscriptions, boolean pcFavorites, boolean compatMode) {
             this.url = url == null ? "" : url;
             this.username = username == null ? "" : username;
             this.password = password == null ? "" : password;
@@ -42,6 +51,7 @@ public final class WebDavSettings {
             this.pcHistory = pcHistory;
             this.pcSubscriptions = pcSubscriptions;
             this.pcFavorites = pcFavorites;
+            this.compatMode = compatMode;
             EnumSet<WebDavModule> copy = EnumSet.noneOf(WebDavModule.class);
             if (modules != null) copy.addAll(modules);
             this.modules = Collections.unmodifiableSet(copy);
@@ -69,7 +79,19 @@ public final class WebDavSettings {
 
     public static Options defaults() {
         return new Options("", "", "", "", false, false, false, EnumSet.of(WebDavModule.CONFIG, WebDavModule.SPIDER,
-                WebDavModule.SEARCH, WebDavModule.HISTORY, WebDavModule.KEEP, WebDavModule.WEB_HOME, WebDavModule.LOGIN_STATE));
+                WebDavModule.SEARCH, WebDavModule.HISTORY, WebDavModule.KEEP, WebDavModule.WEB_HOME, WebDavModule.LOGIN_STATE),
+                false, false, false, false, compatPreference());
+    }
+    private static boolean compatPreference() {
+        try { return Prefers.getBoolean(KEY_COMPAT, false); }
+        catch (RuntimeException unavailable) { return false; }
+    }
+    /** compatMode 不进加密二进制：读取后用普通偏好里的值构造同值 Options。 */
+    private static Options withCompat(Options options) {
+        if (options == null) return null;
+        return new Options(options.url, options.username, options.password, options.passphrase, options.anonymous,
+                options.automatic, options.encrypted, options.modules, options.pcSharing, options.pcHistory,
+                options.pcSubscriptions, options.pcFavorites, compatPreference());
     }
     public static synchronized Options get() {
         if (cached != null) return cached;
@@ -86,6 +108,7 @@ public final class WebDavSettings {
             DataInputStream input = new DataInputStream(new ByteArrayInputStream(bytes));
             try { restoreAuthorized(input, pcEpochWitness()); }
             finally { Arrays.fill(bytes, (byte)0); }
+            cached = withCompat(cached);
             return cached;
         } catch (Exception failure) { throw new IllegalStateException("Encrypted WebDAV settings unavailable"); }
     }
@@ -122,13 +145,21 @@ public final class WebDavSettings {
         if (!normalized.endsWith("/")) normalized += "/";
         return new Options(normalized, value.anonymous ? "" : value.username.trim(), value.anonymous ? "" : value.password,
                 value.passphrase, value.anonymous, value.automatic, value.encrypted, value.modules,
-                value.pcSharing, value.pcHistory, value.pcSubscriptions, value.pcFavorites);
+                value.pcSharing, value.pcHistory, value.pcSubscriptions, value.pcFavorites, value.compatMode);
     }
     public static void save(Options value) throws Exception {
         Options checked = validate(value);
+        boolean compatChanged = compatPreference() != checked.compatMode;
         synchronized (WebDavSettings.class) {
-            if (checked.equals(get())) return;
+            if (checked.equals(get())) {
+                // 仅 compatMode 变化时也要落盘（它不参与 equals，也不进加密二进制）。
+                if (!compatChanged) return;
+                Prefers.put(KEY_COMPAT, checked.compatMode);
+                cached = checked;
+                return;
+            }
         }
+        if (compatChanged) Prefers.put(KEY_COMPAT, checked.compatMode);
         WebDavSyncManager.get().cancel();
         boolean modeChanged;
         synchronized (WebDavSettings.class) {

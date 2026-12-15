@@ -156,7 +156,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
     }
     static void configureTvFields(DialogWebdavSyncBinding view) {
         View[] fields = {view.endpoint, view.username, view.password, view.encrypted, view.passphrase, view.anonymous,
-                view.automatic, view.pcSharing, view.pcHistory, view.pcSubscriptions, view.pcFavorites,
+                view.automatic, view.compatMode, view.pcSharing, view.pcHistory, view.pcSubscriptions, view.pcFavorites,
                 view.openViewingRecordSync, view.selectAll};
         for (int i = 0; i < fields.length; i++) {
             final int index = i;
@@ -176,6 +176,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         binding.endpoint.setText(options.url); binding.username.setText(options.username);
         binding.password.setText(options.password); binding.passphrase.setText(options.passphrase);
         binding.anonymous.setChecked(options.anonymous); binding.automatic.setChecked(options.automatic);
+        binding.compatMode.setChecked(options.compatMode);
         binding.encrypted.setChecked(options.encrypted);
         binding.pcSharing.setChecked(options.pcSharing);
         binding.pcHistory.setChecked(options.pcHistory);
@@ -261,7 +262,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
         return new WebDavSettings.Options(binding.endpoint.getText().toString(), binding.username.getText().toString(),
                 binding.password.getText().toString(), binding.encrypted.isChecked() ? binding.passphrase.getText().toString() : "", binding.anonymous.isChecked(),
                 binding.automatic.isChecked(), binding.encrypted.isChecked(), selected, binding.pcSharing.isChecked(), binding.pcHistory.isChecked(),
-                binding.pcSubscriptions.isChecked(), binding.pcFavorites.isChecked());
+                binding.pcSubscriptions.isChecked(), binding.pcFavorites.isChecked(), binding.compatMode.isChecked());
     }
     private boolean save() {
         try {
@@ -303,6 +304,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
                 binding.passphrase.getText().toString(), String.valueOf(binding.anonymous.isChecked()), String.valueOf(binding.automatic.isChecked()), String.valueOf(binding.encrypted.isChecked()), selected.toString(),
                 String.valueOf(binding.pcSharing.isChecked()), String.valueOf(binding.pcHistory.isChecked()),
                 String.valueOf(binding.pcSubscriptions.isChecked()), String.valueOf(binding.pcFavorites.isChecked()),
+                String.valueOf(binding.compatMode.isChecked()),
                 Setting.getSyncPaths(), Setting.getLoginStatePaths()};
     }
     private void run(boolean resolve) {

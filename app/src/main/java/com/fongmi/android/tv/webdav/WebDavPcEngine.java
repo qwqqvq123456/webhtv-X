@@ -38,6 +38,7 @@ final class WebDavPcEngine {
         };
         try {
             guarded.run();
+            transport.ensureDirectory(guarded);
             if (!selection.any()) return WebDavPcRunResult.complete(0, 0, 0, 0, 0);
             WebDavPcJournal.State previous = journal.load(guarded);
             phase = "pc_local";

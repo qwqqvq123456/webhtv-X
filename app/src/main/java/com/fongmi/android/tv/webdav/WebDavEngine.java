@@ -79,6 +79,8 @@ public final class WebDavEngine {
         transport.resetTransferCounts();
         try {
             check();
+            // 兼容模式：尽力建立远端集合目录（坚果云等根目录只读）。严格模式为 no-op。
+            transport.ensureDirectory(this::check);
             EnumSet<WebDavModule> selected = EnumSet.noneOf(WebDavModule.class);
             selected.addAll(Objects.requireNonNull(modules));
             if (!Objects.requireNonNull(resolutions).isEmpty())

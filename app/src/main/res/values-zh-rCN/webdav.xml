@@ -8,6 +8,8 @@
     <string name="webdav_passphrase">设备间共享的加密口令</string>
     <string name="webdav_anonymous">使用匿名访问（不发送服务器凭据）</string>
     <string name="webdav_automatic">仅在应用前台时自动同步</string>
+    <string name="webdav_compat">兼容模式（适用于坚果云等服务端）</string>
+    <string name="webdav_compat_desc">使用更简单的覆盖写入，替代强 ETag 比较交换（CAS）。当服务端不返回带引号的强 ETag、出现 404 或 server/ETag 错误时可开启。请确保集合地址可写（先建一个子目录并将地址指向它）。</string>
     <string name="webdav_warning">默认不加密：服务端可读取同步内容。建议使用 HTTPS；HTTP 还会暴露服务器账号密码和请求。\n\n加密与非加密模式使用独立的云端数据集。切换不会迁移或删除旧数据。开启加密后，各设备须使用相同口令，遗失后无法恢复。\n\n登录态和脚本可能含敏感凭据或可执行内容，请仅与可信设备同步。部分绑定设备的登录态无法迁移。</string>
     <string name="webdav_select_all">选择全部模块</string>
     <string name="webdav_save">保存设置</string>

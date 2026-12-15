@@ -13,7 +13,11 @@ public final class WebDavPcTransport {
     private final WebDavTransport transport;
 
     public WebDavPcTransport(String directoryUrl, String username, String password) {
-        transport = new WebDavTransport(directoryUrl, username, password, false);
+        this(directoryUrl, username, password, false);
+    }
+
+    public WebDavPcTransport(String directoryUrl, String username, String password, boolean compatMode) {
+        transport = new WebDavTransport(directoryUrl, username, password, false, compatMode);
     }
 
     WebDavPcTransport(OkHttpClient client, String directoryUrl, String username, String password) {
@@ -25,6 +29,8 @@ public final class WebDavPcTransport {
     public void setRequestsAllowed(BooleanSupplier guard) { transport.setRequestsAllowed(guard); }
 
     void checkAllowed() throws IOException { transport.checkAllowed(); }
+
+    void ensureDirectory(WebDavCrypto.Check check) throws IOException { transport.ensureDirectory(check); }
 
     WebDavTransport.Fetched fetch(WebDavCrypto.Check check) throws IOException {
         return transport.fetchNamed(FILE, guarded(check));

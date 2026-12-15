@@ -8,6 +8,8 @@
     <string name="webdav_passphrase">Shared encryption passphrase</string>
     <string name="webdav_anonymous">Use anonymous access (no server credentials)</string>
     <string name="webdav_automatic">Automatic sync while this app is in the foreground</string>
+    <string name="webdav_compat">Compatibility mode (for servers like Nutstore / Jianguoyun)</string>
+    <string name="webdav_compat_desc">Uses a simpler overwrite write instead of strong-ETag compare-and-swap. Enable when sync fails with 404 or server/ETag errors on servers that do not return quoted strong ETags. Keep the collection URL writable (create a subfolder and point to it).</string>
     <string name="webdav_warning">Encryption is off by default: the server can read synced content. Prefer HTTPS; HTTP also exposes server credentials and requests.\n\nEncrypted and unencrypted modes use separate remote data sets. Switching does not migrate or delete old data. With encryption on, use the same passphrase on each device; it cannot be recovered.\n\nLogin state and scripts may contain sensitive credentials or executable content; sync only with trusted devices. Some device-bound logins cannot migrate.</string>
     <string name="webdav_select_all">Select all modules</string>
     <string name="webdav_save">Save settings</string>
