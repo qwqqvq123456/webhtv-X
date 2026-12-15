@@ -36,6 +36,7 @@ import com.fongmi.android.tv.ui.dialog.GitCloudDialog;
 import com.fongmi.android.tv.ui.dialog.LoginStateLearnDialog;
 import com.fongmi.android.tv.ui.dialog.ManagePageDialog;
 import com.fongmi.android.tv.ui.dialog.OneKeySyncDialog;
+import com.fongmi.android.tv.ui.dialog.WebDavSyncDialog;
 import com.fongmi.android.tv.ui.dialog.RemoteTrustDialog;
 import com.fongmi.android.tv.ui.dialog.ShellProxyDialog;
 import com.fongmi.android.tv.ui.dialog.SiteHealthDialog;
@@ -108,7 +109,21 @@ public class SettingEnhanceActivity extends BaseActivity {
         }));
         mBinding.loginState.setOnClickListener(view -> LoginStateLearnDialog.show(this, this::setText));
         mBinding.oneKeySync.setOnClickListener(v -> OneKeySyncDialog.create().show(this));
+        mBinding.webdavSync.setOnClickListener(v -> WebDavSyncDialog.create().show(this));
         mBinding.pluginManager.setOnClickListener(view -> PluginManagerActivity.start(this));
+        // SMB 浏览是实验能力：默认关闭，长按本行切换开关，开启后点击进入浏览页。
+        mBinding.smbBrowser.setOnClickListener(view -> {
+            if (!Setting.isSmbBrowserEnabled()) {
+                Notify.show(R.string.smb_browser_need_enable);
+                return;
+            }
+            SmbBrowserActivity.start(this);
+        });
+        mBinding.smbBrowser.setOnLongClickListener(view -> {
+            Setting.putSmbBrowserEnabled(!Setting.isSmbBrowserEnabled());
+            setText();
+            return true;
+        });
     }
 
     private void reorderItems() {
@@ -120,6 +135,7 @@ public class SettingEnhanceActivity extends BaseActivity {
                 mBinding.gitCloud,
                 mBinding.remoteTrust,
                 mBinding.oneKeySync,
+                mBinding.webdavSync,
                 mBinding.loginState,
                 mBinding.shellProxy,
                 mBinding.shellProxyConfig,
@@ -147,7 +163,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         safeSet("siteName", mBinding.siteNameText, () -> getString(R.string.setting_site_name_summary, SiteNameStore.count()));
         safeSet("audioSource", mBinding.audioSourceText, () -> getSwitch(!AudioConfig.objectFrom(Setting.getAudioConfig()).getDisplayRules().isEmpty()));
         safeSet("shortDramaSource", mBinding.shortDramaSourceText, () -> getSwitch(!ShortDramaConfig.objectFrom(Setting.getShortDramaConfig()).getDisplayRules().isEmpty()));
-        safeSet("debugLog", mBinding.debugLogText, () -> getSwitch(Setting.isDebugLog()));
+        safeSet("debugLog", mBinding.debugLogText, () -> DebugLogDialog.summary(this));
         safeSet("siteHealthSort", mBinding.siteHealthSortText, this::getSiteHealthText);
         safeSet("webHomeExtension", mBinding.webHomeExtensionText, () -> {
             WebHomeExtensionRegistry.Snapshot webHomeExtension = WebHomeExtensionRegistry.get().snapshot();
@@ -162,6 +178,7 @@ public class SettingEnhanceActivity extends BaseActivity {
         safeSet("remoteTrust", mBinding.remoteTrustText, () -> RemoteStore.summary(this));
         safeSet("gitCloud", mBinding.gitCloudText, () -> getString(R.string.git_cloud_account_count, GitCloudAccountStore.list().size()));
         safeSet("pluginManager", mBinding.pluginManagerText, () -> getString(R.string.plugin_manager_entry_count, PluginSourceConfig.get().entries().size()));
+        safeSet("smbBrowser", mBinding.smbBrowserText, () -> getString(Setting.isSmbBrowserEnabled() ? R.string.setting_enable : R.string.setting_disable));
         setShellProxyText();
         setCustomCspText();
         safeSet("loginState", mBinding.loginStateText, () -> {
@@ -268,10 +285,7 @@ public class SettingEnhanceActivity extends BaseActivity {
     }
 
     private void setDebugLog(View view) {
-        Setting.putDebugLog(!Setting.isDebugLog());
-        setSummary(mBinding.debugLogText, getSwitch(Setting.isDebugLog()));
-        if (!Setting.isDebugLog()) return;
-        DebugLogDialog.show(this);
+        DebugLogDialog.show(this, this::setText);
     }
 
     private void setSiteName(View view) {
