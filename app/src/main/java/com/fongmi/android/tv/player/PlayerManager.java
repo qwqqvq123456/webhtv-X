@@ -276,7 +276,6 @@ public class PlayerManager implements ParseCallback {
     private LiveDanmakuWebSocketSession liveDanmakuSession;
     private SpiderDanmakuSession spiderDanmakuSession;
     private PlayerEngine engine;
-    private VideoSize videoSize;
     private ParseJob parseJob;
     private PlaySpec spec;
     private ProxyStreamRegistration multiThreadProxyRegistration;
@@ -989,11 +988,13 @@ public class PlayerManager implements ParseCallback {
     }
 
     public int getVideoWidth() {
-        return videoSize == null ? 0 : videoSize.width;
+        VideoSize size = player == null ? null : player.getVideoSize();
+        return size == null ? 0 : size.width;
     }
 
     public int getVideoHeight() {
-        return videoSize == null ? 0 : videoSize.height;
+        VideoSize size = player == null ? null : player.getVideoSize();
+        return size == null ? 0 : size.height;
     }
 
     public long getPosition() {
@@ -4725,7 +4726,6 @@ public void resetTrack(int type) {
         return evaluateIjkFirstFrameWatchdog(facts, sample, now);
     }
 
-
     private boolean evaluateIjkFirstFrameWatchdog(
             IjkRuntimeProfileController.Facts facts,
             IjkRuntimeProfileController.RuntimeSample sample,
@@ -6142,9 +6142,12 @@ public void resetTrack(int type) {
         if (isExo()) {
             resetNetworkProtectionSession("performance-settings-changed");
             scheduleNetworkProtection(0);
-            if (engine instanceof ExoPlayerEngine exo
-                    && exo.requiresDv7Hdr10FallbackRebuild()) {
-                rebuildAndRestartExo("dv7-fallback-setting-changed");
+            if (engine instanceof ExoPlayerEngine exo) {
+                if (exo.requiresDv7Hdr10FallbackRebuild()) {
+                    rebuildAndRestartExo("dv7-fallback-setting-changed");
+                } else if (exo.requiresDecoderPrewarmingRebuild()) {
+                    rebuildAndRestartExo("decoder-prewarming-setting-changed");
+                }
             }
             return;
         }
@@ -6173,7 +6176,6 @@ public void resetTrack(int type) {
         boolean wasPlayWhenReady = player.getPlayWhenReady();
         prepareSeq++;
         App.removeCallbacks(runnable);
-        videoSize = null;
         initTrack = false;
         rebuildPlayer();
         playWhenReady = wasPlayWhenReady;
@@ -6211,7 +6213,6 @@ public void resetTrack(int type) {
             effectiveSurfaceDirectOverride = false;
         }
         mpv.setSurfaceDirectOverride(effectiveSurfaceDirectOverride);
-        videoSize = null;
         initTrack = false;
         rebuildPlayer();
         playWhenReady = wasPlayWhenReady;
@@ -6815,6 +6816,7 @@ public void resetTrack(int type) {
         resetKnownDuration();
         clearPendingSubtitleApply();
         prepareIjkRuntimeForUserPlayback();
+        stopParse();
         clearPendingSwitchRestore();
         clearDanmaku("start");
         pendingInitialStartPositionMs = positionMs > 0 ? positionMs : C.TIME_UNSET;
@@ -7203,7 +7205,9 @@ public void resetTrack(int type) {
 
     private void prepareExoFrameSchedulingForNewPlayback() {
         if (!(engine instanceof ExoPlayerEngine exo)) return;
-        if (!exo.prepareFrameSchedulingForNextPlayback()) return;
+        boolean needsRebuild = exo.prepareFrameSchedulingForNextPlayback();
+        if (exo.requiresDecoderPrewarmingRebuild()) needsRebuild = true;
+        if (!needsRebuild) return;
         rebuildPlayer(false);
     }
 
@@ -9643,10 +9647,9 @@ public void resetTrack(int type) {
                 cancelBufferingStallWatchdog();
                 completeMpvDirectFirstFrame(state);
                 manualPlayerSwitchPending = false;
-                ijkRuntimeProfileController.onPrepared(
-                        playbackAutoSession, SystemClock.elapsedRealtime());
-                ijkFirstFrameWatchdog.onPrepared(
-                        playbackAutoSession, SystemClock.elapsedRealtime());
+                long nowReady = SystemClock.elapsedRealtime();
+                ijkRuntimeProfileController.onPrepared(playbackAutoSession, nowReady);
+                ijkFirstFrameWatchdog.onPrepared(playbackAutoSession, nowReady);
                 onMpvHlsPlaybackReady(SystemClock.elapsedRealtime());
                 if (isIjk()) {
                     completeIjkBufferManagedReload(
@@ -9736,7 +9739,6 @@ public void resetTrack(int type) {
 
         @Override
         public void onVideoSizeChanged(@NonNull VideoSize size) {
-            videoSize = size;
             publishPlaybackAutoContext(true);
             publishPlaybackTelemetry();
             applyLutForCurrentItem();
