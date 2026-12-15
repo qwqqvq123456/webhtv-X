@@ -97,7 +97,7 @@ final class WebDavSourceAliases {
         return new WebDavItem(remoteKey, local.module, bytes(payload), local.modifiedAt, local.binding);
     }
 
-    void project(Map<String, WebDavItem> items, Set<String> partial) {
+    void project(Map<String, WebDavItem> items, Set<String>... partialSets) {
         Map<String, WebDavItem> base = new LinkedHashMap<>(items);
         for (Map.Entry<String, JsonObject> e : entries.entrySet()) {
             String localKey = text(e.getValue(), "localKey");
@@ -105,7 +105,7 @@ final class WebDavSourceAliases {
             if (projected == null) continue;
             WebDavItem existing = items.putIfAbsent(projected.key, projected);
             if (existing != null && !Arrays.equals(existing.data, projected.data)) throw new IllegalStateException("Ambiguous source projection");
-            if (partial.contains(localKey)) partial.add(projected.key);
+            for (Set<String> partial : partialSets) if (partial.contains(localKey)) partial.add(projected.key);
         }
     }
 

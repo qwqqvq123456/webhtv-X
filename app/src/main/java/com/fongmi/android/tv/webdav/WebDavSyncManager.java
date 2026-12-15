@@ -467,7 +467,8 @@ public final class WebDavSyncManager {
             List<String> warnings = new ArrayList<>(first.warnings); warnings.addAll(second.warnings);
             Set<String> bindings = new HashSet<>(first.activeBindings); bindings.addAll(second.activeBindings);
             Set<String> partialHistory = second.completeModules.contains(WebDavModule.HISTORY) ? first.partialHistory : Collections.emptySet();
-            return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory, second.absentImplicitRoots);
+            Set<String> partialKeep = second.completeModules.contains(WebDavModule.KEEP) ? first.partialKeep : Collections.emptySet();
+            return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory, partialKeep, second.absentImplicitRoots);
         }
         @Override public Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletions(WebDavSnapshot expected) throws Exception {
             guard(); return data.historyDeletions(expected);

@@ -14,6 +14,7 @@ public final class WebDavSnapshot {
     public final List<String> warnings;
     public final Set<String> activeBindings;
     final Set<String> partialHistory;
+    final Set<String> partialKeep;
     final Map<String, WebDavModule> absentImplicitRoots;
 
     public WebDavSnapshot(Map<String, WebDavItem> items, Set<WebDavModule> completeModules, List<String> warnings) {
@@ -32,16 +33,28 @@ public final class WebDavSnapshot {
 
     WebDavSnapshot(Map<String, WebDavItem> items, Set<WebDavModule> completeModules, List<String> warnings,
             Set<String> activeBindings, Set<String> partialHistory, Map<String, WebDavModule> absentImplicitRoots) {
+        this(items, completeModules, warnings, activeBindings, partialHistory, Collections.emptySet(), absentImplicitRoots);
+    }
+
+    WebDavSnapshot(Map<String, WebDavItem> items, Set<WebDavModule> completeModules, List<String> warnings,
+            Set<String> activeBindings, Set<String> partialHistory, Set<String> partialKeep,
+            Map<String, WebDavModule> absentImplicitRoots) {
         this.absentImplicitRoots = Collections.unmodifiableMap(new LinkedHashMap<>(absentImplicitRoots));
         this.partialHistory = Collections.unmodifiableSet(new HashSet<>(partialHistory));
+        this.partialKeep = Collections.unmodifiableSet(new HashSet<>(partialKeep));
         this.items = Collections.unmodifiableMap(new LinkedHashMap<>(items));
         this.completeModules = Collections.unmodifiableSet(new HashSet<>(completeModules));
         this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
         this.activeBindings = Collections.unmodifiableSet(new HashSet<>(activeBindings));
     }
 
+    boolean partial(String key) {
+        return partialHistory.contains(key) || partialKeep.contains(key);
+    }
+
     boolean canRead(String key, WebDavModule module) {
         return WebDavModule.enables(key, module, completeModules)
-                || module == WebDavModule.HISTORY && key.startsWith("db/history/") && partialHistory.contains(key);
+                || module == WebDavModule.HISTORY && key.startsWith("db/history/") && partialHistory.contains(key)
+                || module == WebDavModule.KEEP && key.startsWith("db/keep/") && partialKeep.contains(key);
     }
 }

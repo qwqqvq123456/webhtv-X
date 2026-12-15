@@ -8,6 +8,7 @@ import java.util.Set;
 
 public final class WebDavDiagnostic {
     public static final String HISTORY_SOURCE_UNAVAILABLE = "history: local history source unavailable";
+    public static final String KEEP_SOURCE_UNAVAILABLE = "keep: local keep source unavailable";
     private static final String SOURCE_ABSENT = ": absent source; deletion inference disabled";
 
     static Set<String> localCaptureLogLines(List<String> warnings) {
@@ -15,6 +16,8 @@ public final class WebDavDiagnostic {
         for (String warning : warnings) {
             if (HISTORY_SOURCE_UNAVAILABLE.equals(warning)) {
                 lines.add("stage=local_capture module=history reason=source_unavailable");
+            } else if (KEEP_SOURCE_UNAVAILABLE.equals(warning)) {
+                lines.add("stage=local_capture module=keep reason=source_unavailable");
             } else if ("History capture incomplete; deletion disabled".equals(warning)) {
                 lines.add("stage=local_capture module=history reason=read_incomplete");
             } else {

@@ -578,6 +578,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
                 module = labels[i]; body = body.substring(values[i].id().length() + 2); break;
             }
             if (WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE.equals(warning)) reason = R.string.webdav_warning_history_source;
+            else if (WebDavDiagnostic.KEEP_SOURCE_UNAVAILABLE.equals(warning)) reason = R.string.webdav_warning_keep_source;
             else if (body.equals("absent source; deletion inference disabled") || body.equals("A missing item had no continuous verified source; no deletion was inferred")) reason = R.string.webdav_warning_missing;
             else if (body.equals("local change detected; original retained in private WebDAV recovery")) reason = R.string.webdav_warning_recovery;
             else if (body.equals("local change or failed apply; retry required") || body.equals("Some local changes were not acknowledged; retry after reviewing the local data")) reason = R.string.webdav_warning_changed;
@@ -588,6 +589,7 @@ public final class WebDavSyncDialog extends BaseBottomSheetDialog {
             else if (body.equals("Relay capture incomplete")) { module = R.string.webdav_remote_relay; reason = R.string.webdav_warning_capture; }
             else if (body.equals("Some selected modules were incomplete and were left unchanged")) reason = R.string.webdav_warning_selected_incomplete;
             else if (body.equals("Some selected modules were incomplete; only verified history items could sync")) reason = R.string.webdav_warning_partial_history;
+            else if (body.equals("Some selected modules were incomplete; only verified records could sync")) reason = R.string.webdav_warning_partial_keep;
             else {
                 String[] tables = {"Config", "History", "Keep", "Track", "Device"};
                 for (int i = 0; i < tables.length; i++) if (body.equals(tables[i] + " capture incomplete; deletion disabled")) { module = labels[i]; reason = R.string.webdav_warning_capture; break; }
