@@ -322,6 +322,46 @@ public class WebDavDataAdapterTest {
         assertTrue(snapshot.warnings.toString(), snapshot.warnings.contains("history: local history source unavailable"));
     }
 
+    @Test public void validKeepAfterOrphanRemainsCapturedAndPartialApplyUpdatesInPlace() throws Exception {
+        Store store = new Store();
+        config(store, 2, "https://example.invalid/source", 0);
+        keep(store, 2, "site@@@vod@@@2");
+        keep(store, 9, "site@@@orphan@@@9");
+        List<JsonObject> before = store.rows("Keep"), configs = store.rows("Config");
+        WebDavSnapshot snapshot = capture(store, WebDavModule.KEEP);
+        assertFalse(snapshot.completeModules.contains(WebDavModule.KEEP));
+        assertEquals(before, store.rows("Keep"));
+        assertEquals(1, snapshot.items.size());
+        assertEquals(snapshot.items.keySet(), snapshot.partialKeep);
+        assertTrue(snapshot.warnings.toString(), snapshot.warnings.contains(WebDavDiagnostic.KEEP_SOURCE_UNAVAILABLE));
+        for (WebDavItem item : snapshot.items.values()) assertTrue(snapshot.canRead(item.key, WebDavModule.KEEP));
+
+        Store remote = new Store();
+        config(remote, 7, "https://example.invalid/source", 0);
+        keep(remote, 7, "site@@@vod@@@7");
+        remote.tables.get("Keep").get(0).addProperty("vodName", "updated title");
+        WebDavItem incoming = capture(remote, WebDavModule.KEEP).items.values().iterator().next();
+        assertEquals(snapshot.items.keySet(), Collections.singleton(incoming.key));
+
+        WebDavApplyResult result = new WebDavDataAdapter(store).apply(Collections.singletonMap(incoming.key, incoming),
+                Collections.emptySet(), snapshot);
+        assertTrue(result.warnings.toString(), result.warnings.isEmpty());
+        assertEquals(Collections.singleton(incoming.key), result.applied);
+        assertEquals(2, store.rows("Keep").size());
+        boolean orphanKept = false, updated = false;
+        for (JsonObject row : store.rows("Keep")) {
+            if (text(row, "key").equals("site@@@orphan@@@9")) orphanKept = row.equals(before.get(1));
+            if (text(row, "key").equals("site@@@vod@@@2")) updated = text(row, "vodName").equals("updated title");
+        }
+        assertTrue(orphanKept);
+        assertTrue(updated);
+        assertEquals(configs, store.rows("Config"));
+    }
+
+    static void keep(Store s, int cid, String key) {
+        s.tables.get("Keep").add(row("{'key':'" + key + "','siteName':'site','vodName':'title','vodPic':'pic','createTime':55,'type':0,'cid':" + cid + "}"));
+    }
+
     @Test public void captureLogsUseOnlyAllowlistedReasonsWithoutSensitiveDetails() {
         Set<String> lines = WebDavDiagnostic.localCaptureLogLines(Arrays.asList(
                 WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE,

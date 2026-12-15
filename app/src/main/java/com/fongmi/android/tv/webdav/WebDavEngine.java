@@ -430,6 +430,13 @@ public final class WebDavEngine {
                     || item == null || item.module != WebDavModule.HISTORY || !key.startsWith("db/history/")
                     || item.data == null || item.binding.isEmpty() || !snapshot.activeBindings.contains(item.binding)) throw invalid();
         }
+        bound(snapshot.partialKeep.size(), MAX_ITEMS, "partial keep items");
+        for (String key : snapshot.partialKeep) {
+            WebDavItem item = snapshot.items.get(key);
+            if (!selected.contains(WebDavModule.KEEP) || snapshot.completeModules.contains(WebDavModule.KEEP)
+                    || item == null || item.module != WebDavModule.KEEP || !key.startsWith("db/keep/")
+                    || item.data == null || item.binding.isEmpty() || !snapshot.activeBindings.contains(item.binding)) throw invalid();
+        }
         Map<String, Local> local = new TreeMap<>();
         long total = 0, inline = 0;
         for (Map.Entry<String, WebDavItem> row : snapshot.items.entrySet()) {
@@ -488,9 +495,12 @@ public final class WebDavEngine {
         int inlineTotal = 0;
         for (Entry entry : remote.entries.values()) inlineTotal += inlineSize(entry.versions);
         addCaptureWarnings(plan, initial, journal);
-        if (!initial.completeModules.containsAll(selected)) plan.warnings.add(initial.partialHistory.isEmpty()
-                ? "Some selected modules were incomplete and were left unchanged"
-                : "Some selected modules were incomplete; only verified history items could sync");
+        if (!initial.completeModules.containsAll(selected)) plan.warnings.add(
+                initial.partialHistory.isEmpty() && initial.partialKeep.isEmpty()
+                        ? "Some selected modules were incomplete and were left unchanged"
+                        : initial.partialKeep.isEmpty()
+                        ? "Some selected modules were incomplete; only verified history items could sync"
+                        : "Some selected modules were incomplete; only verified records could sync");
         SortedSet<String> keys = new TreeSet<>(local.keySet());
         keys.addAll(remote.entries.keySet()); keys.addAll(journal.baselines.keySet());
         for (String key : keys) {
@@ -500,7 +510,7 @@ public final class WebDavEngine {
             Baseline previous = journal.baselines.get(key);
             WebDavModule module = here != null ? WebDavModule.syncOwner(key, here.item.module)
                     : there != null ? WebDavModule.syncOwner(key, there.module) : WebDavModule.syncOwner(key, previous.module);
-            boolean partial = initial.partialHistory.contains(key);
+            boolean partial = initial.partial(key);
             if (!initial.canRead(key, module)) continue;
             if ((there != null && WebDavModule.syncOwner(key, there.module) != module)
                     || (previous != null && WebDavModule.syncOwner(key, previous.module) != module))
@@ -1034,7 +1044,7 @@ public final class WebDavEngine {
             Local before = local.get(key);
             boolean requestedApply = requested.contains(key);
             boolean readable = WebDavModule.enables(key, row.module, after.completeModules)
-                    || !row.version.deleted() && initial.partialHistory.contains(key) && after.canRead(key, row.module);
+                    || !row.version.deleted() && initial.partial(key) && after.canRead(key, row.module);
             if (!readable || (requestedApply && !applied.contains(key))
                     || (row.version.deleted() ? now != null : now == null || !now.matches(row.version))
                     || (before != null && now != null && !before.item.binding.equals(now.item.binding))) {

@@ -30,6 +30,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
         List<String> warnings = new ArrayList<>();
         Set<String> bindings = new LinkedHashSet<>();
         boolean orphanHistory = false;
+        boolean orphanKeep = false;
         String generation = store.generation();
         aliases.load(generation);
         if (!generation.isEmpty()) bindings.add(generation);
@@ -61,6 +62,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     if (table.equals("History") || table.equals("Keep") && integer(row, "type") == 0) {
                         JsonObject config = configs.get(integer(row, "cid"));
                         if (config == null || text(config, "url").isEmpty()) {
+                            if (table.equals("Keep")) { orphanKeep = true; continue; }
                             if (module != WebDavModule.HISTORY) throw new IllegalStateException("Missing source");
                             orphanHistory = true;
                             continue;
@@ -122,12 +124,22 @@ public final class WebDavDataAdapter implements WebDavAdapter {
             }
             warnings.add(WebDavDiagnostic.HISTORY_SOURCE_UNAVAILABLE);
         }
+        Set<String> partialKeep = new LinkedHashSet<>();
+        if (orphanKeep) {
+            if (complete.remove(WebDavModule.KEEP)) {
+                for (WebDavItem item : items.values()) {
+                    if (item.module == WebDavModule.KEEP && item.key.startsWith("db/keep/") && !item.binding.isEmpty())
+                        partialKeep.add(item.key);
+                }
+            }
+            warnings.add(WebDavDiagnostic.KEEP_SOURCE_UNAVAILABLE);
+        }
         if (complete.contains(WebDavModule.HISTORY)) {
             try { bindings.add("history-events/" + digest(GSON.toJson(new TreeMap<>(store.historyDeletions())))); }
             catch (Exception e) { complete.remove(WebDavModule.HISTORY); warnings.add("History deletion capture incomplete"); }
         }
-        aliases.project(items, partialHistory);
-        return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory);
+        aliases.project(items, partialHistory, partialKeep);
+        return new WebDavSnapshot(items, complete, warnings, bindings, partialHistory, partialKeep, Collections.emptyMap());
     }
 
     private String sourceBinding(String generation, JsonObject config) {
@@ -283,7 +295,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                     String binding = sourceBinding(generation, config);
                     if (!binding.isEmpty()) bindings.add(binding);
                 }
-                effective = new WebDavSnapshot(expected.items, expected.completeModules, expected.warnings, bindings, expected.partialHistory, expected.absentImplicitRoots);
+                effective = new WebDavSnapshot(expected.items, expected.completeModules, expected.warnings, bindings, expected.partialHistory, expected.partialKeep, expected.absentImplicitRoots);
             }
             boolean changed = prepareSourceAliasesInside(candidates, effective, true);
             Map<String, WebDavJsonMaster.HistoryDeletion> historyDeletes = Collections.emptyMap();
@@ -427,8 +439,9 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                 JsonObject row = payload.getAsJsonObject("row");
                 JsonObject source = payload.has("source") ? payload.getAsJsonObject("source") : null;
                 WebDavModule owner = kind.equals("pref") ? owner(text(row, "name")) : kind.equals("relay") ? WebDavModule.REMOTE_RELAY : module(kind);
-                boolean partial = owner == WebDavModule.HISTORY && kind.equals("History") && prior != null
-                        && desired != null && expected.partialHistory.contains(key);
+                boolean partial = (owner == WebDavModule.HISTORY && kind.equals("History")
+                        || owner == WebDavModule.KEEP && kind.equals("Keep")) && prior != null
+                        && desired != null && expected.partial(key);
                 boolean selected = kind.equals("pref") ? prefSelected(text(row, "name"), owner, scope) : scope.contains(owner) || partial;
                 if (owner == null || basis.module != owner || !selected || !key.equals(identity(kind, row, source))) throw new IllegalArgumentException("Item outside selected scope");
                 if (owner == WebDavModule.HISTORY && !historyAllowed()) throw new IllegalStateException("History disabled");
@@ -463,7 +476,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
                         JsonObject old = decode(prior);
                         JsonObject mapped = localRow(kind, old.getAsJsonObject("row"), old.getAsJsonObject("source"), old, false);
                         if (existing == null || !text(local, "key").equals(text(mapped, "key")) || integer(local, "cid") != integer(mapped, "cid"))
-                            throw new IllegalStateException("Partial history cannot insert or change source");
+                            throw new IllegalStateException("Partial record cannot insert or change source");
                     }
                     if (desired == null) {
                         if (existing != null && kind.equals("Config") && referenced(integer(existing, "id"))) throw new IllegalStateException("Source still referenced by local records");
@@ -530,7 +543,7 @@ public final class WebDavDataAdapter implements WebDavAdapter {
             if (kind.equals("History") || kind.equals("Keep") && integer(copy, "type") == 0) {
                 JsonObject config = configs.get(integer(copy, "cid"));
                 if (config == null || text(config, "url").isEmpty()) {
-                    if (owner != WebDavModule.HISTORY) throw new IllegalStateException("Missing source");
+                    if (owner != WebDavModule.HISTORY && owner != WebDavModule.KEEP) throw new IllegalStateException("Missing source");
                     continue;
                 }
                 src = source(config); binding = sourceBinding(generation, config);

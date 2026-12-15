@@ -462,7 +462,8 @@ public class WebDavRuntimeDialogTest {
         invoke(dialog,"configureTvFields",new Class<?>[]{DialogWebdavSyncBinding.class},view);
         MaterialCheckBox share=view.pcSharing, history=view.pcHistory, favorites=view.pcFavorites;
         assertTrue(view.automatic.requestFocus());
-        assertDpadFocus(view.automatic,android.view.KeyEvent.KEYCODE_DPAD_DOWN,share);
+        assertDpadFocus(view.automatic,android.view.KeyEvent.KEYCODE_DPAD_DOWN,view.compatMode);
+        assertDpadFocus(view.compatMode,android.view.KeyEvent.KEYCODE_DPAD_DOWN,share);
         assertDpadFocus(share,android.view.KeyEvent.KEYCODE_DPAD_DOWN,view.selectAll);
         assertDpadFocus(view.selectAll,android.view.KeyEvent.KEYCODE_DPAD_UP,share);
         share.performClick();
@@ -470,7 +471,7 @@ public class WebDavRuntimeDialogTest {
         assertDpadFocus(view.selectAll,android.view.KeyEvent.KEYCODE_DPAD_UP,favorites);
         view.encrypted.setChecked(true);
         assertTrue(view.automatic.requestFocus());
-        assertDpadFocus(view.automatic,android.view.KeyEvent.KEYCODE_DPAD_DOWN,view.selectAll);
+        assertDpadFocus(view.automatic,android.view.KeyEvent.KEYCODE_DPAD_DOWN,view.compatMode);
     }
     private static void assertDpadFocus(View from,int key,View target) {
         assertTrue(from.requestFocus());
