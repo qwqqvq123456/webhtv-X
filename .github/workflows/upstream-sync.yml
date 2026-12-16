@@ -43,15 +43,26 @@ jobs:
           cat response.json
           echo "code=${code}" >> "$GITHUB_OUTPUT"
 
-      - name: Open issue on conflict
+      - name: Report sync failure
         if: steps.merge.outputs.code != '200'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          BRANCH: ${{ matrix.branch }}
+          CODE: ${{ steps.merge.outputs.code }}
         run: |
-          gh issue create \
-            --repo "${GITHUB_REPOSITORY}" \
-            --title "上游 ${{ matrix.branch }} 同步失败 $(date -u +%Y-%m-%d)" \
-            --body "自动同步 ${{ matrix.branch }} 返回 HTTP ${{ steps.merge.outputs.code }}，通常是上游改动了 PlayerSetting / PlayerManager / ExoUtil / PlaybackActivity / Github 之一。请本地 git fetch upstream && git merge upstream/${{ matrix.branch }}，按同时播放补丁的意图解决冲突后推回 ${{ matrix.branch }}，再关闭本 issue。"
+          set -e
+          TITLE="上游 ${BRANCH} 同步失败 $(date -u +%Y-%m-%d)"
+          BODY="自动同步 ${BRANCH} 返回 HTTP ${CODE}，通常是上游改动与本地补丁（WebDAV / 同时播放等）冲突。请本地执行 git fetch upstream && git merge upstream/${BRANCH}，解决冲突后推回 ${BRANCH}，再重新触发本工作流。"
+          {
+            echo "## 上游 ${BRANCH} 同步失败"
+            echo
+            echo "- HTTP：${CODE}"
+            echo "- 处理方式：${BODY}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 仓库可能禁用了 Issues；创建失败不应掩盖真正的同步失败原因。
+          if ! gh issue create --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --body "${BODY}"; then
+            echo "::warning title=无法创建跟踪 issue::仓库可能已禁用 Issues，已写入本次运行摘要。"
+          fi
           exit 1
 
       - name: Trigger ${{ matrix.channel }} build
