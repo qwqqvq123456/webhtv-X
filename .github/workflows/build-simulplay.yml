@@ -186,7 +186,18 @@ jobs:
           echo "sdkmanager=$SM"
           test -n "$SM"
           yes | "$SM" --licenses > /dev/null 2>&1 || true
-          "$SM" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0"
+          "$SM" "platform-tools" "platforms;android-37.0" "build-tools;37.0.0" "cmake;3.22.1"
+          # nodejs/build.gradle 固定使用 NDK 28.2.13676358。交由 AGP 临时下载时，
+          # 并行构建偶发压缩包损坏（Error reading Zip content），这里提前安装并校验。
+          for attempt in 1 2 3; do
+            if [ -f "$SDK/ndk/28.2.13676358/source.properties" ]; then break; fi
+            rm -rf "$SDK/ndk/28.2.13676358"
+            "$SM" "ndk;28.2.13676358" || true
+            if [ -f "$SDK/ndk/28.2.13676358/source.properties" ]; then break; fi
+            echo "NDK 28.2.13676358 install attempt $attempt failed; retrying"
+            sleep 5
+          done
+          test -f "$SDK/ndk/28.2.13676358/source.properties"
 
       - name: Configure signing
         id: sign
