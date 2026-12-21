@@ -15,7 +15,7 @@ public final class WebDavSnapshot {
     public final Set<String> activeBindings;
     public final Set<String> partialHistory;
     final Set<String> partialKeep;
-    final Map<String, WebDavModule> absentImplicitRoots;
+    public final Map<String, WebDavModule> absentImplicitRoots;
 
     public WebDavSnapshot(Map<String, WebDavItem> items, Set<WebDavModule> completeModules, List<String> warnings) {
         this(items, completeModules, warnings, Collections.emptySet());
