@@ -49,19 +49,33 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           BRANCH: ${{ matrix.branch }}
           CODE: ${{ steps.merge.outputs.code }}
+          WEBHOOK: ${{ secrets.SYNC_FAILURE_WEBHOOK }}
         run: |
           set -e
-          TITLE="上游 ${BRANCH} 同步失败 $(date -u +%Y-%m-%d)"
-          BODY="自动同步 ${BRANCH} 返回 HTTP ${CODE}，通常是上游改动与本地补丁（WebDAV / 同时播放等）冲突。请本地执行 git fetch upstream && git merge upstream/${BRANCH}，解决冲突后推回 ${BRANCH}，再重新触发本工作流。"
+          TITLE="上游 ${BRANCH} 同步失败"
+          NOW=$(date -u +'%Y-%m-%d %H:%M UTC')
+          BODY="自动同步 ${BRANCH} 返回 HTTP ${CODE}（${NOW}），通常是上游改动与本地补丁（WebDAV / 同时播放等）冲突。请本地执行 git fetch upstream && git merge upstream/${BRANCH}，解决冲突后推回 ${BRANCH}，再重新触发本工作流。"
           {
             echo "## 上游 ${BRANCH} 同步失败"
             echo
             echo "- HTTP：${CODE}"
+            echo "- 时间：${NOW}"
             echo "- 处理方式：${BODY}"
           } >> "$GITHUB_STEP_SUMMARY"
-          # 仓库可能禁用了 Issues；创建失败不应掩盖真正的同步失败原因。
-          if ! gh issue create --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --body "${BODY}"; then
+          # 已存在同一分支的未关闭跟踪 issue 时只追加评论，避免每 6 小时重复创建。
+          EXISTING=$(gh issue list --repo "${GITHUB_REPOSITORY}" --state open --limit 100 --json number,title --jq ".[] | select(.title == \"${TITLE}\") | .number" 2>/dev/null | head -1 || true)
+          if [ -n "$EXISTING" ]; then
+            gh issue comment "${EXISTING}" --repo "${GITHUB_REPOSITORY}" --body "再次失败：${BODY}" \
+              || echo "::warning title=无法评论跟踪 issue::已写入本次运行摘要。"
+          elif ! gh issue create --repo "${GITHUB_REPOSITORY}" --title "${TITLE}" --body "${BODY}"; then
             echo "::warning title=无法创建跟踪 issue::仓库可能已禁用 Issues，已写入本次运行摘要。"
+          fi
+          # 可选：在仓库 Secrets 配置 SYNC_FAILURE_WEBHOOK 后，额外 POST 一条 JSON（适合 Bark / Server酱 / 企业微信中转等）。
+          if [ -n "$WEBHOOK" ]; then
+            curl -sS --max-time 10 -X POST -H 'Content-Type: application/json' \
+              -d "{\"title\":\"${TITLE}\",\"text\":\"${BODY}\",\"content\":\"${BODY}\"}" \
+              "$WEBHOOK" >/dev/null \
+              || echo "::warning title=Webhook 通知失败::不影响同步结果，已写入 issue/摘要。"
           fi
           exit 1
 
