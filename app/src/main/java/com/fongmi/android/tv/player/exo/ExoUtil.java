@@ -262,6 +262,12 @@ public class ExoUtil {
                 mediaClock);
     }
 
+    public record PlayerComponents(
+            ExoPlayer player,
+            LoadControl loadControl,
+            BandwidthMeter bandwidthMeter,
+            RenderersFactory renderersFactory) {}
+
     public static ExoPlayer buildPlayer(
             int decode,
             Player.Listener listener,
@@ -292,6 +298,42 @@ public class ExoUtil {
             @Nullable PlaybackMediaSignalHub mediaSignals,
             @Nullable PlaybackMediaClock mediaClock,
             boolean decoderPrewarmingEnabled) {
+        return buildPlayerComponents(
+                decode, listener, tunnelingFallbackAttempted, decoderRuntimeSession,
+                frameSchedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy,
+                assSession, subtitleSession, mediaSignals, mediaClock, decoderPrewarmingEnabled).player();
+    }
+
+    public static PlayerComponents buildPlayerComponents(
+            int decode,
+            Player.Listener listener,
+            boolean tunnelingFallbackAttempted,
+            @Nullable ExoDecoderRuntimeSession decoderRuntimeSession,
+            ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
+            @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
+            @Nullable ExoAssSession assSession,
+            @Nullable ExoSubtitleSession subtitleSession,
+            boolean decoderPrewarmingEnabled) {
+        return buildPlayerComponents(
+                decode, listener, tunnelingFallbackAttempted, decoderRuntimeSession,
+                frameSchedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy,
+                assSession, subtitleSession, null, null, decoderPrewarmingEnabled);
+    }
+
+    public static PlayerComponents buildPlayerComponents(
+            int decode,
+            Player.Listener listener,
+            boolean tunnelingFallbackAttempted,
+            @Nullable ExoDecoderRuntimeSession decoderRuntimeSession,
+            ExoFrameSchedulingPlayerSettings frameSchedulingSettings,
+            @Nullable ExoDolbyVisionPlaybackState dolbyVisionPlaybackState,
+            @Nullable ExoCompressedAudioDirectPolicy compressedAudioDirectPolicy,
+            @Nullable ExoAssSession assSession,
+            @Nullable ExoSubtitleSession subtitleSession,
+            @Nullable PlaybackMediaSignalHub mediaSignals,
+            @Nullable PlaybackMediaClock mediaClock,
+            boolean decoderPrewarmingEnabled) {
         ExoFrameSchedulingPlayerSettings schedulingSettings =
                 frameSchedulingSettings == null
                         ? ExoFrameSchedulingPlayerSettings.capture(decode)
@@ -308,6 +350,7 @@ public class ExoUtil {
                 ExoDecoderRuntimeProfiles.currentOutput(
                         isTunnelingEnabled(decode, tunnelingFallbackAttempted));
         ExoDiagnosticCollector diagnostics = new ExoDiagnosticCollector();
+        if (dolbyVisionPlaybackState == null) dolbyVisionPlaybackState = new ExoDolbyVisionPlaybackState();
         RenderersFactory renderersFactory = withAssObserver(buildPlaybackRenderersFactory(
                 decode, automaticProfile ? decoderRuntimeSession : null, decoderOutput,
                 schedulingSettings, dolbyVisionPlaybackState, compressedAudioDirectPolicy,
@@ -315,19 +358,25 @@ public class ExoUtil {
         // Install the primary ASS observer before appending the independent secondary renderer.
         if (subtitleSession != null) renderersFactory = subtitleSession.wrapRenderersFactory(renderersFactory);
         ShortTailListener shortTailListener = new ShortTailListener();
+        LoadControl loadControl;
+        if (PlaybackPerformanceSetting.isHighBufferEnabled()) {
+            loadControl = buildEnhancedLoadControl(shortTailListener);
+        } else {
+            ExoPlaybackDiagnostics.logDefaultLoadControl(PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO));
+            loadControl = new DefaultLoadControl();
+        }
+        loadControl = ExoOffsetPreloader.withBoundedOffsetPreloading(loadControl);
+        BandwidthMeter bandwidthMeter = PlaybackPerformanceSetting.isBandwidthMeterEnabled()
+                ? (automaticBandwidth ? buildAutomaticBandwidthMeter(App.get()) : buildEnhancedBandwidthMeter(App.get()))
+                : DefaultBandwidthMeter.getSingletonInstance(App.get());
         ExoPlayer.Builder builder = new ExoPlayer.Builder(App.get())
                 .setTrackSelector(subtitleSession == null ? trackSelector : subtitleSession.wrapTrackSelector(trackSelector))
                 .setRenderersFactory(renderersFactory)
                 .setMediaSourceFactory(buildMediaSourceFactory(
                         dolbyVisionPlaybackState, assSession))
+                .setLoadControl(loadControl)
+                .setBandwidthMeter(bandwidthMeter)
                 .setVideoChangeFrameRateStrategy(ExoPerformanceSetting.getFrameRateStrategy());
-        if (PlaybackPerformanceSetting.isHighBufferEnabled()) builder.setLoadControl(buildEnhancedLoadControl(shortTailListener));
-        else ExoPlaybackDiagnostics.logDefaultLoadControl(PlaybackPerformanceSetting.getProfile(PlayerSetting.EXO));
-        if (PlaybackPerformanceSetting.isBandwidthMeterEnabled()) {
-            builder.setBandwidthMeter(automaticBandwidth
-                    ? buildAutomaticBandwidthMeter(App.get())
-                    : buildEnhancedBandwidthMeter(App.get()));
-        }
         if (schedulingSettings.dynamicSchedulingEnabled()) {
             builder.experimentalSetDynamicSchedulingEnabled(true);
         }
@@ -358,7 +407,7 @@ public class ExoUtil {
         player.setHandleAudioBecomingNoisy(true);
         player.setPlayWhenReady(true);
         player.addListener(listener);
-        return player;
+        return new PlayerComponents(player, loadControl, bandwidthMeter, renderersFactory);
     }
 
     static RenderersFactory withAssObserver(RenderersFactory factory, @Nullable ExoAssSession session) {
@@ -1382,8 +1431,11 @@ public class ExoUtil {
             } catch (Throwable ignored) {
             }
             int platformRendererIndex = out.size();
-            if (decoderRuntimeSession != null
-                    && videoRenderMode != EXTENSION_RENDERER_MODE_PREFER) {
+            // Manual playback still needs DV guards even when runtime blacklisting is disabled.
+            // Cache/probe factories with no configured video target keep the stock renderer.
+            boolean usePlaybackRenderer = decoderRuntimeSession != null
+                    || decoderOutput.target() != ExoDecoderRuntimeSession.OutputTarget.UNKNOWN;
+            if (usePlaybackRenderer && videoRenderMode != EXTENSION_RENDERER_MODE_PREFER) {
                 out.add(new ExoRuntimeAwareVideoRenderer(
                         context,
                         getCodecAdapterFactory(),
@@ -1394,9 +1446,31 @@ public class ExoUtil {
                         eventListener,
                         decoderRuntimeSession,
                         decoderOutput,
-                        frameSchedulingDecision, diagnostics));
+                        frameSchedulingDecision,
+                        diagnostics,
+                        dolbyVisionPlaybackState));
             } else {
                 super.buildVideoRenderers(context, videoRenderMode, videoCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs, out);
+                if (usePlaybackRenderer) {
+                    for (int i = platformRendererIndex; i < out.size(); i++) {
+                        if (out.get(i).getClass() == MediaCodecVideoRenderer.class) {
+                            out.set(i, new ExoRuntimeAwareVideoRenderer(
+                                    context,
+                                    getCodecAdapterFactory(),
+                                    videoCodecSelector,
+                                    allowedVideoJoiningTimeMs,
+                                    enableDecoderFallback,
+                                    eventHandler,
+                                    eventListener,
+                                    decoderRuntimeSession,
+                                    decoderOutput,
+                                    frameSchedulingDecision,
+                                    diagnostics,
+                                    dolbyVisionPlaybackState));
+                            break;
+                        }
+                    }
+                }
             }
             // Keep the platform DV renderer first; use the HDR10 view only when it
             // cannot claim the DV5/DV7 track. This preserves native DV playback.
@@ -1445,7 +1519,7 @@ public class ExoUtil {
             if (!decoderPrewarmingEnabled) return null;
             MediaCodecSelector videoCodecSelector = getVideoCodecSelector(mediaCodecSelector);
             if (diagnostics != null) videoCodecSelector = ExoDiagnosticCodecAdapter.selector(videoCodecSelector, diagnostics, "video-selector-result");
-            if (renderer instanceof ExoRuntimeAwareVideoRenderer && decoderRuntimeSession != null) {
+            if (renderer instanceof ExoRuntimeAwareVideoRenderer) {
                 return new ExoRuntimeAwareVideoRenderer(
                         context,
                         getCodecAdapterFactory(),
@@ -1456,7 +1530,9 @@ public class ExoUtil {
                         eventListener,
                         decoderRuntimeSession,
                         decoderOutput,
-                        frameSchedulingDecision, diagnostics);
+                        frameSchedulingDecision,
+                        diagnostics,
+                        dolbyVisionPlaybackState);
             }
             if (renderer.getClass() == MediaCodecVideoRenderer.class) {
                 return super.buildSecondaryVideoRenderer(renderer, context, videoRenderMode, videoCodecSelector, enableDecoderFallback, eventHandler, eventListener, allowedVideoJoiningTimeMs);
@@ -1480,9 +1556,13 @@ public class ExoUtil {
         }
 
         private MediaCodecSelector getVideoCodecSelector(MediaCodecSelector mediaCodecSelector) {
-            if (videoRenderMode == EXTENSION_RENDERER_MODE_PREFER) return mediaCodecSelector;
             return (mimeType, requiresSecureDecoder, requiresTunnelingDecoder) -> {
+                if (DolbyVisionCapabilityPolicy.MIME_DOLBY_VISION.equalsIgnoreCase(mimeType)
+                        && !DolbyVisionCapabilityPolicy.isPlatformDolbyVisionAvailable(Build.VERSION.SDK_INT)) {
+                    return List.of();
+                }
                 List<MediaCodecInfo> infos = mediaCodecSelector.getDecoderInfos(mimeType, requiresSecureDecoder, requiresTunnelingDecoder);
+                if (videoRenderMode == EXTENSION_RENDERER_MODE_PREFER) return infos;
                 if (mimeType == null || !mimeType.startsWith("video/")) return infos;
                 List<MediaCodecInfo> hardwareInfos = new ArrayList<>();
                 for (MediaCodecInfo info : infos) if (isHardwareDecoder(info)) hardwareInfos.add(info);
@@ -1616,9 +1696,8 @@ public class ExoUtil {
             return decision.route()
                     == ExoDv5GpuMappingPolicy.Route.LEGACY_HDR10_FALLBACK;
         }
-        String codecs = format.codecs.toLowerCase(java.util.Locale.US);
-        return dv7FallbackEnabled && (codecs.startsWith("dvhe.07.")
-                || codecs.startsWith("dvh1.07."));
+        return dv7FallbackEnabled
+                && DolbyVisionCapabilityPolicy.isBackwardCompatibleProfile7(format);
     }
 
     private static class AutomaticVideoConstraintController implements AnalyticsListener {

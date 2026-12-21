@@ -13,7 +13,7 @@ public final class WebDavSnapshot {
     public final Set<WebDavModule> completeModules;
     public final List<String> warnings;
     public final Set<String> activeBindings;
-    final Set<String> partialHistory;
+    public final Set<String> partialHistory;
     final Set<String> partialKeep;
     final Map<String, WebDavModule> absentImplicitRoots;
 
@@ -52,7 +52,7 @@ public final class WebDavSnapshot {
         return partialHistory.contains(key) || partialKeep.contains(key);
     }
 
-    boolean canRead(String key, WebDavModule module) {
+    public boolean canRead(String key, WebDavModule module) {
         return WebDavModule.enables(key, module, completeModules)
                 || module == WebDavModule.HISTORY && key.startsWith("db/history/") && partialHistory.contains(key)
                 || module == WebDavModule.KEEP && key.startsWith("db/keep/") && partialKeep.contains(key);
