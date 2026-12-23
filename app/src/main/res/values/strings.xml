@@ -41,6 +41,7 @@
 
     <!-- Keep -->
     <string name="keep">Keep</string>
+    <string name="keep_episode_number">Episode %1$02d</string>
     <string name="keep_add">Added</string>
     <string name="keep_del">Removed</string>
     <!-- 详情还没回来时按收藏：不静默吞键，也不写入缺封面/片名的半条收藏。 -->
@@ -1557,6 +1558,9 @@
     <string name="player_cache">HLS disk cache limit</string>
     <string name="player_preload">Disk preload</string>
     <string name="player_next_episode_preload">Preload next episode</string>
+    <string name="player_next_episode_preload_mode">Next-episode preload timing</string>
+    <string name="player_next_episode_preload_mode_always">Always preload (~10s)</string>
+    <string name="player_next_episode_preload_mode_standard">Standard</string>
     <string name="player_preload_decoder">Decoder prewarming</string>
     <string name="player_preload_threads">Preload concurrency</string>
     <string name="player_preload_threads_value">%1$d threads</string>
